@@ -10,13 +10,6 @@ import org.testng.annotations.Test;
 
 @Test(groups = {"local-integration"})
 public class RekeyRoundTrip {
-  // Default values that can be overridden by environment variables of the same name
-  // These match up to the Demo TSP whose config we ship with the repo in
-  // `benchmarks/demo-tsp.conf`.
-  private static String TENANT_ID = "tenant-gcp";
-  private static String NEW_TENANT_ID = "tenant-aws";
-  private static String API_KEY = "0WUaXesNgbTAuLwn";
-
   private void assertEqualBytes(byte[] one, byte[] two) throws Exception {
     assertEquals(new String(one, "UTF-8"), new String(two, "UTF-8"));
   }
@@ -37,9 +30,9 @@ public class RekeyRoundTrip {
     Map<String, String> envVars = System.getenv();
     String tsp_address = envVars.getOrDefault("TSP_ADDRESS", TestSettings.TSP_ADDRESS);
     String tsp_port = envVars.getOrDefault("TSP_PORT", TestSettings.TSP_PORT);
-    String api_key = envVars.getOrDefault("API_KEY", API_KEY);
-    String tenant_id = envVars.getOrDefault("TENANT_ID", TENANT_ID);
-    String new_tenant_id = envVars.getOrDefault("NEW_TENANT_ID", NEW_TENANT_ID);
+    String api_key = TestSettings.API_KEY;
+    String tenant_id = TestSettings.TENANT_ID;
+    String new_tenant_id = TestSettings.NEW_TENANT_ID;
 
     if (tsp_port.charAt(0) != ':') {
       tsp_port = ":" + tsp_port;

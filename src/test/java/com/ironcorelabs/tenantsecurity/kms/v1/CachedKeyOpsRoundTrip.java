@@ -14,9 +14,6 @@ import org.testng.annotations.Test;
 
 @Test(groups = {"local-integration"})
 public class CachedKeyOpsRoundTrip {
-  private static String TENANT_ID = "tenant-gcp";
-  private static String API_KEY = "0WUaXesNgbTAuLwn";
-
   private void assertEqualBytes(byte[] one, byte[] two) throws Exception {
     assertEquals(new String(one, "UTF-8"), new String(two, "UTF-8"));
   }
@@ -26,14 +23,12 @@ public class CachedKeyOpsRoundTrip {
     String tsp_address = envVars.getOrDefault("TSP_ADDRESS", TestSettings.TSP_ADDRESS);
     String tsp_port =
         TestUtils.ensureLeadingColon(envVars.getOrDefault("TSP_PORT", TestSettings.TSP_PORT));
-    String api_key = envVars.getOrDefault("API_KEY", API_KEY);
+    String api_key = TestSettings.API_KEY;
     return TestUtils.createTscWithAllowInsecure(tsp_address + tsp_port, api_key);
   }
 
   private DocumentMetadata getMetadata() {
-    Map<String, String> envVars = System.getenv();
-    String tenant_id = envVars.getOrDefault("TENANT_ID", TENANT_ID);
-    return new DocumentMetadata(tenant_id, "integrationTest", "cachedKeyOps");
+    return new DocumentMetadata(TestSettings.TENANT_ID, "integrationTest", "cachedKeyOps");
   }
 
   private Map<String, byte[]> getDocumentFields() throws Exception {

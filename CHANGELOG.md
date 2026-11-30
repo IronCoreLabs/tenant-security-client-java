@@ -1,5 +1,12 @@
 # Changelog
 
+## v8.1.3
+
+- Add `TenantSecurityErrorCodes.KMS_ROLE_ASSUMPTION_MISCONFIGURED` (212), which TSP 6.1.0 returns when a tenant's IAM role configuration fails a check before the TSP assumes the role. Like the other 2xx codes it comes back as a `KmsException`, and the TSP's message says what's wrong with the role.
+- Add `TenantSecurityErrorCodes.UNPROCESSABLE_REQUEST` (211), which the TSP has been able to return for a while but no client had a code for. It also comes back as a `KmsException` carrying the TSP's message. Before this, both codes turned into a `TspServiceException` with `UNKNOWN_ERROR` and the TSP's message replaced by "TSP status code outside of recognized range".
+- Update protobuf-java and protoc to 4.36.2, and the build plugins to their current releases.
+- Tests are now selected by group instead of by TestNG suite XML, since surefire 3.6 runs TestNG on the JUnit Platform and no longer reads suite XMLs. `mvn -Dsuite=test-suites/test-unit test` becomes `mvn test`, and the other combinations are `-Dgroups=unit,local-integration` and friends. The scripts in `test-suites/` are unchanged from the outside.
+
 ## v8.1.2
 
 - Update the Google Cloud libraries BOM to 26.94.0.
