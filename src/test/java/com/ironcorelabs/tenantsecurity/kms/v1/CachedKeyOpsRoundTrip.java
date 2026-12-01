@@ -19,12 +19,7 @@ public class CachedKeyOpsRoundTrip {
   }
 
   private CompletableFuture<TenantSecurityClient> getClient() {
-    Map<String, String> envVars = System.getenv();
-    String tsp_address = envVars.getOrDefault("TSP_ADDRESS", TestSettings.TSP_ADDRESS);
-    String tsp_port =
-        TestUtils.ensureLeadingColon(envVars.getOrDefault("TSP_PORT", TestSettings.TSP_PORT));
-    String api_key = TestSettings.API_KEY;
-    return TestUtils.createTscWithAllowInsecure(tsp_address + tsp_port, api_key);
+    return TestUtils.createTscWithAllowInsecure(TestSettings.TSP_URL, TestSettings.API_KEY);
   }
 
   private DocumentMetadata getMetadata() {

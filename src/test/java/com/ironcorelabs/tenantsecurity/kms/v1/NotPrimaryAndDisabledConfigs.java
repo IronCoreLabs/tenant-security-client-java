@@ -14,7 +14,6 @@ import org.testng.annotations.Test;
 @Test(groups = {"dev-integration"})
 public class NotPrimaryAndDisabledConfigs {
   public static String MULTIPLE_TENANT_ID = "INTEGRATION-TEST-COMBO";
-  protected static String INTEGRATION_API_KEY = System.getenv("API_KEY");
 
   /**
    * Data encrypted from a previous configuration. The configuration this data was encrypted to is
@@ -61,8 +60,7 @@ public class NotPrimaryAndDisabledConfigs {
   }
 
   private CompletableFuture<TenantSecurityClient> getClient() {
-    return TestUtils.createTscWithAllowInsecure(TestSettings.TSP_ADDRESS + TestSettings.TSP_PORT,
-        NotPrimaryAndDisabledConfigs.INTEGRATION_API_KEY);
+    return TestUtils.createTscWithAllowInsecure(TestSettings.TSP_URL, TestSettings.devApiKey());
   }
 
   private DocumentMetadata getRoundtripMetadata() {

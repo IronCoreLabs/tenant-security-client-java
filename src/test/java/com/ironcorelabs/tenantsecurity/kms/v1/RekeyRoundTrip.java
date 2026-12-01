@@ -27,30 +27,20 @@ public class RekeyRoundTrip {
     customFields.put("org_name", "ICL");
     customFields.put("attachment_name", "secret_music_file.mp3");
 
-    Map<String, String> envVars = System.getenv();
-    String tsp_address = envVars.getOrDefault("TSP_ADDRESS", TestSettings.TSP_ADDRESS);
-    String tsp_port = envVars.getOrDefault("TSP_PORT", TestSettings.TSP_PORT);
-    String api_key = TestSettings.API_KEY;
-    String tenant_id = TestSettings.TENANT_ID;
-    String new_tenant_id = TestSettings.NEW_TENANT_ID;
-
-    if (tsp_port.charAt(0) != ':') {
-      tsp_port = ":" + tsp_port;
-    }
-
-    DocumentMetadata metadata =
-        new DocumentMetadata(tenant_id, "integrationTest", "sample", customFields, "customRayID");
+    DocumentMetadata metadata = new DocumentMetadata(TestSettings.TENANT_ID, "integrationTest",
+        "sample", customFields, "customRayID");
     Map<String, byte[]> documentMap = getRoundtripDataToEncrypt();
 
     try {
       TenantSecurityClient client =
-          new TenantSecurityClient.Builder(tsp_address + tsp_port, api_key).allowInsecureHttp(true)
-              .build();
+          new TenantSecurityClient.Builder(TestSettings.TSP_URL, TestSettings.API_KEY)
+              .allowInsecureHttp(true).build();
       CompletableFuture<PlaintextDocument> roundtrip =
           client.encrypt(documentMap, metadata).thenCompose(encryptedDocument -> {
-            return client.rekeyEdek(encryptedDocument.getEdek(), metadata, new_tenant_id)
+            return client
+                .rekeyEdek(encryptedDocument.getEdek(), metadata, TestSettings.NEW_TENANT_ID)
                 .thenCompose(rekeyedEdek -> {
-                  DocumentMetadata newMetadata = new DocumentMetadata(new_tenant_id,
+                  DocumentMetadata newMetadata = new DocumentMetadata(TestSettings.NEW_TENANT_ID,
                       "integrationTest", "sample", customFields, "customRayID");
                   EncryptedDocument newDocument =
                       new EncryptedDocument(encryptedDocument.getEncryptedFields(), rekeyedEdek);

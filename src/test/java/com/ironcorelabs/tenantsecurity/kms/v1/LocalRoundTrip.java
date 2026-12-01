@@ -33,34 +33,27 @@ public class LocalRoundTrip {
     customFields.put("org_name", "Cisco");
     customFields.put("attachment_name", "thongsong.mp3");
 
-    Map<String, String> envVars = System.getenv();
-    String tsp_address = envVars.getOrDefault("TSP_ADDRESS", TestSettings.TSP_ADDRESS);
-    String tsp_port =
-        TestUtils.ensureLeadingColon(envVars.getOrDefault("TSP_PORT", TestSettings.TSP_PORT));
-    String api_key = TestSettings.API_KEY;
-    String tenant_id = TestSettings.TENANT_ID;
-
-
-    DocumentMetadata context =
-        new DocumentMetadata(tenant_id, "integrationTest", "sample", customFields, "customRayID");
+    DocumentMetadata context = new DocumentMetadata(TestSettings.TENANT_ID, "integrationTest",
+        "sample", customFields, "customRayID");
     Map<String, byte[]> documentMap = getRoundtripDataToEncrypt();
 
-    CompletableFuture<PlaintextDocument> roundtrip = TestUtils
-        .createTscWithAllowInsecure(tsp_address + tsp_port, api_key).thenCompose(client -> {
+    CompletableFuture<PlaintextDocument> roundtrip =
+        TestUtils.createTscWithAllowInsecure(TestSettings.TSP_URL, TestSettings.API_KEY)
+            .thenCompose(client -> {
 
-          try {
-            return client.encrypt(documentMap, context).thenCompose(encryptedResults -> {
-              System.out.println(encryptedResults.getEdek());
-              Map<String, byte[]> fields = encryptedResults.getEncryptedFields();
-              System.out.println(Arrays.toString(fields.get("doc1")));
-              System.out.println(Arrays.toString(fields.get("doc2")));
-              System.out.println(Arrays.toString(fields.get("doc3")));
-              return client.decrypt(encryptedResults, context);
+              try {
+                return client.encrypt(documentMap, context).thenCompose(encryptedResults -> {
+                  System.out.println(encryptedResults.getEdek());
+                  Map<String, byte[]> fields = encryptedResults.getEncryptedFields();
+                  System.out.println(Arrays.toString(fields.get("doc1")));
+                  System.out.println(Arrays.toString(fields.get("doc2")));
+                  System.out.println(Arrays.toString(fields.get("doc3")));
+                  return client.decrypt(encryptedResults, context);
+                });
+              } catch (Exception e) {
+                throw new CompletionException(e);
+              }
             });
-          } catch (Exception e) {
-            throw new CompletionException(e);
-          }
-        });
 
     try {
       Map<String, byte[]> decryptedValuesMap = roundtrip.get().getDecryptedFields();
@@ -82,21 +75,16 @@ public class LocalRoundTrip {
 
   public void logSecurityEventBadTenant() throws Exception {
 
-    Map<String, String> envVars = System.getenv();
-    String tsp_address = envVars.getOrDefault("TSP_ADDRESS", TestSettings.TSP_ADDRESS);
-    String tsp_port = envVars.getOrDefault("TSP_PORT", TestSettings.TSP_PORT);
-    String api_key = TestSettings.API_KEY;
-    String tenant_id = "bad-tenant-id";
-
     EventMetadata metadata =
-        new EventMetadata(tenant_id, "integrationTest", "sample", "app-request-id");
+        new EventMetadata("bad-tenant-id", "integrationTest", "sample", "app-request-id");
 
     // even though this tenant is bad, the response here will be success as the security
     // event was enqueued for further processing.
-    CompletableFuture<Void> logEvent = TestUtils
-        .createTscWithAllowInsecure(tsp_address + tsp_port, api_key).thenCompose(client -> {
-          return client.logSecurityEvent(UserEvent.ADD, metadata);
-        });
+    CompletableFuture<Void> logEvent =
+        TestUtils.createTscWithAllowInsecure(TestSettings.TSP_URL, TestSettings.API_KEY)
+            .thenCompose(client -> {
+              return client.logSecurityEvent(UserEvent.ADD, metadata);
+            });
 
     try {
       logEvent.get();

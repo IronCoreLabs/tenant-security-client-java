@@ -57,8 +57,8 @@ public class LocalBatch {
         new DocumentMetadata(TestSettings.TENANT_ID, "integrationTest", "sample");
 
     TenantSecurityClient client =
-        new TenantSecurityClient.Builder(TestSettings.TSP_ADDRESS + TestSettings.TSP_PORT,
-            TestSettings.API_KEY).allowInsecureHttp(true).build();
+        new TenantSecurityClient.Builder(TestSettings.TSP_URL, TestSettings.API_KEY)
+            .allowInsecureHttp(true).build();
 
     int batchSize = 25;
     int batchRepetitions = 50;

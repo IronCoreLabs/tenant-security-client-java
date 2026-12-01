@@ -22,15 +22,13 @@ public class DevIntegrationTest {
   private String GCP_TENANT_ID = "INTEGRATION-TEST-GCP";
   private String AWS_TENANT_ID = "INTEGRATION-TEST-AWS";
   private String AZURE_TENANT_ID = "INTEGRATION-TEST-AZURE";
-  private String INTEGRATION_API_KEY = System.getenv("API_KEY");
 
   private void assertEqualBytes(byte[] one, byte[] two) throws Exception {
     assertEquals(new String(one, "UTF-8"), new String(two, "UTF-8"));
   }
 
   private CompletableFuture<TenantSecurityClient> getClient() {
-    return TestUtils.createTscWithAllowInsecure(TestSettings.TSP_ADDRESS + TestSettings.TSP_PORT,
-        this.INTEGRATION_API_KEY);
+    return TestUtils.createTscWithAllowInsecure(TestSettings.TSP_URL, TestSettings.devApiKey());
   }
 
   private Map<String, byte[]> getRoundtripDataToEncrypt() throws Exception {

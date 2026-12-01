@@ -48,9 +48,9 @@ public class KMSRequestTest {
   }
 
   public void errorCodeWhenApiKeyIsWrong() throws Exception {
-    CompletableFuture<EncryptedDocument> encrypt = TestUtils
-        .createTscWithAllowInsecure(TestSettings.TSP_ADDRESS + TestSettings.TSP_PORT, "wrongKey")
-        .thenCompose(client -> client.encrypt(getDocument(), getMetadata()));
+    CompletableFuture<EncryptedDocument> encrypt =
+        TestUtils.createTscWithAllowInsecure(TestSettings.TSP_URL, "wrongKey")
+            .thenCompose(client -> client.encrypt(getDocument(), getMetadata()));
 
     try {
       encrypt.get();
@@ -67,10 +67,9 @@ public class KMSRequestTest {
     documentMap.put("doc", new byte[] {3, 73, 82, 79, 78});
     EncryptedDocument eDoc = new EncryptedDocument(documentMap, "d2hhdCBhIHdhc3RlIG9mIHRpbWUK");
 
-    CompletableFuture<PlaintextDocument> decrypt = TestUtils
-        .createTscWithAllowInsecure(TestSettings.TSP_ADDRESS + TestSettings.TSP_PORT,
-            NotPrimaryAndDisabledConfigs.INTEGRATION_API_KEY)
-        .thenCompose(client -> client.decrypt(eDoc, getMetadata()));
+    CompletableFuture<PlaintextDocument> decrypt =
+        TestUtils.createTscWithAllowInsecure(TestSettings.TSP_URL, TestSettings.devApiKey())
+            .thenCompose(client -> client.decrypt(eDoc, getMetadata()));
 
     try {
       decrypt.get();

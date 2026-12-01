@@ -24,17 +24,8 @@ public class LocalDeterministic {
   }
 
   private CompletableFuture<DeterministicTenantSecurityClient> createClient() {
-    return CompletableFutures.tryCatchNonFatal(() -> {
-      Map<String, String> envVars = System.getenv();
-      String tsp_address = envVars.getOrDefault("TSP_ADDRESS", TestSettings.TSP_ADDRESS);
-      String tsp_port = envVars.getOrDefault("TSP_PORT", TestSettings.TSP_PORT);
-      String api_key = TestSettings.API_KEY;
-
-      if (tsp_port.charAt(0) != ':') {
-        tsp_port = ":" + tsp_port;
-      }
-      return new DeterministicTenantSecurityClient(tsp_address + tsp_port, api_key);
-    });
+    return CompletableFutures.tryCatchNonFatal(
+        () -> new DeterministicTenantSecurityClient(TestSettings.TSP_URL, TestSettings.API_KEY));
   }
 
   public void roundtripTest() throws Exception {
