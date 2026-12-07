@@ -14,34 +14,22 @@ import org.testng.annotations.Test;
 
 @Test(groups = {"local-deterministic"})
 public class LocalDeterministic {
-  private static String TENANT_ID = "";
-  private static String API_KEY = "";
-
   private void assertEqualBytes(byte[] one, byte[] two) throws Exception {
     assertEquals(new String(one, "UTF-8"), new String(two, "UTF-8"));
   }
 
   private DeterministicPlaintextField getRoundtripDataToEncrypt() {
-    return new DeterministicPlaintextField("Encrypt these bytes!".getBytes(), "secret_path",
-        "deriv_path");
+    return new DeterministicPlaintextField("Encrypt these bytes!".getBytes(),
+        TestSettings.SECRET_PATH, "deriv_path");
   }
 
   private CompletableFuture<DeterministicTenantSecurityClient> createClient() {
-    return CompletableFutures.tryCatchNonFatal(() -> {
-      Map<String, String> envVars = System.getenv();
-      String tsp_address = envVars.getOrDefault("TSP_ADDRESS", TestSettings.TSP_ADDRESS);
-      String tsp_port = envVars.getOrDefault("TSP_PORT", TestSettings.TSP_PORT);
-      String api_key = envVars.getOrDefault("API_KEY", API_KEY);
-
-      if (tsp_port.charAt(0) != ':') {
-        tsp_port = ":" + tsp_port;
-      }
-      return new DeterministicTenantSecurityClient(tsp_address + tsp_port, api_key);
-    });
+    return CompletableFutures.tryCatchNonFatal(
+        () -> new DeterministicTenantSecurityClient(TestSettings.TSP_URL, TestSettings.API_KEY));
   }
 
   public void roundtripTest() throws Exception {
-    String tenant_id = System.getenv().getOrDefault("TENANT_ID", TENANT_ID);
+    String tenant_id = TestSettings.TENANT_ID;
 
     FieldMetadata context =
         new FieldMetadata(tenant_id, "integrationTest", "sample", new HashMap<>(), "customRayID");
@@ -77,7 +65,7 @@ public class LocalDeterministic {
   }
 
   public void batchRoundtripTest() throws Exception {
-    String tenant_id = System.getenv().getOrDefault("TENANT_ID", TENANT_ID);
+    String tenant_id = TestSettings.TENANT_ID;
     FieldMetadata context =
         new FieldMetadata(tenant_id, "integrationTest", "sample", new HashMap<>(), "customRayID");
     int batchSize = 100;
@@ -98,7 +86,7 @@ public class LocalDeterministic {
   }
 
   public void batchRoundtripTestPartialFailure() throws Exception {
-    String tenant_id = System.getenv().getOrDefault("TENANT_ID", TENANT_ID);
+    String tenant_id = TestSettings.TENANT_ID;
     FieldMetadata context =
         new FieldMetadata(tenant_id, "integrationTest", "sample", new HashMap<>(), "customRayID");
     Map<String, DeterministicPlaintextField> batchData = getBatchMap(2);

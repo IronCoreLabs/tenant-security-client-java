@@ -12,9 +12,6 @@ import org.testng.annotations.Test;
 
 @Test(groups = {"local-batch-integration"})
 public class LocalBatch {
-  private String TENANT_ID = System.getenv("TENANT_ID");
-  private String API_KEY = System.getenv("API_KEY");
-
   private Map<String, byte[]> getRoundtripDataToEncrypt() {
     Map<String, byte[]> documentMap = new HashMap<>();
     try {
@@ -56,11 +53,12 @@ public class LocalBatch {
    * a single request to the TSP per batch (1 request per batch * 50 runs = 50 total requests).
    */
   public void batchRoundtrip() throws Exception {
-    DocumentMetadata context = new DocumentMetadata(this.TENANT_ID, "integrationTest", "sample");
+    DocumentMetadata context =
+        new DocumentMetadata(TestSettings.TENANT_ID, "integrationTest", "sample");
 
     TenantSecurityClient client =
-        new TenantSecurityClient.Builder(TestSettings.TSP_ADDRESS + TestSettings.TSP_PORT,
-            this.API_KEY).allowInsecureHttp(true).build();
+        new TenantSecurityClient.Builder(TestSettings.TSP_URL, TestSettings.API_KEY)
+            .allowInsecureHttp(true).build();
 
     int batchSize = 25;
     int batchRepetitions = 50;

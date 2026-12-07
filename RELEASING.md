@@ -14,13 +14,13 @@ We deploy the SDK to [Maven Central](https://search.maven.org/artifact/com.ironc
   2. `gpg --keyserver keys.gnupg.net --receive-keys 62F57B1B87928CAC`
   3. `gpg --import rsa-signing-subkey.asc ops-info.txt`
 - Set the `JAVA_HOME` environment variable to point to your Java installation folder.
-- Run `mvn clean generate-resources source:jar javadoc:jar deploy -Dsuite=test-suites/test-unit` to deploy the release to Maven Central.
+- Run `mvn clean generate-resources source:jar javadoc:jar deploy` to deploy the release to Maven Central.
   **NOTE**: this command will need the master password associated with the GPG signing key.
   If this hasn't been entered recently, the command may error with a `signing failed` message.
   You will need to do a signing operation like `gpg -s -u 62F57B1B87928CAC pom.xml` and then enter the master password for the key (`pom.xml.gpg` can then be deleted).
   After that, re-run the `mvn` command above.
   - To test the release process or to install `tenant-security-client-java` to your local machine, you can instead run
-    `mvn clean generate-resources source:jar javadoc:jar install -Dsuite=test-suites/test-unit` and verify that all steps of the
+    `mvn clean generate-resources source:jar javadoc:jar install` and verify that all steps of the
     release process complete successfully.
 - Push your new version and CHANGELOG entry to GitHub. Create a release in github and label it as latest if it isn't already.
 

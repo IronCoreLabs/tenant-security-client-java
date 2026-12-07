@@ -10,11 +10,4 @@ public class TestUtils {
     return CompletableFutures.tryCatchNonFatal(
         () -> new TenantSecurityClient.Builder(tspAddress, apiKey).allowInsecureHttp(true).build());
   }
-
-  public static String ensureLeadingColon(String input) {
-    if (input == null || input.isEmpty()) {
-      return ":";
-    }
-    return input.charAt(0) == ':' ? input : ":" + input;
-  }
 }

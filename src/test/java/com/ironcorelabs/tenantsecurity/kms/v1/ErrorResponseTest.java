@@ -2,6 +2,12 @@ package com.ironcorelabs.tenantsecurity.kms.v1;
 
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import com.ironcorelabs.tenantsecurity.kms.v1.exception.KmsException;
 import com.ironcorelabs.tenantsecurity.kms.v1.exception.SecurityEventException;
@@ -10,141 +16,75 @@ import com.ironcorelabs.tenantsecurity.kms.v1.exception.TspServiceException;
 
 @Test(groups = {"unit"})
 public class ErrorResponseTest {
+  private static final String STATIC_MSG = "static message";
+  private static final int STATIC_HTTP_CODE = 42;
 
-  public void exceptionFromErrorResponseTspServiceException() throws Exception {
-    final String staticMsg = "static message";
-    final int staticHttpCode = 42;
+  /**
+   * Every code the Tenant Security Proxy can send, with the exception each one has to come back as.
+   * Listed by hand so that a change to the ranges in {@link ErrorResponse} fails here.
+   */
+  @DataProvider(name = "tspErrorCodes")
+  public Object[][] tspErrorCodes() {
+    List<TenantSecurityErrorCodes> tspServiceCodes =
+        Arrays.asList(TenantSecurityErrorCodes.UNABLE_TO_MAKE_REQUEST,
+            TenantSecurityErrorCodes.UNKNOWN_ERROR, TenantSecurityErrorCodes.UNAUTHORIZED_REQUEST,
+            TenantSecurityErrorCodes.INVALID_REQUEST_BODY);
+    List<TenantSecurityErrorCodes> kmsCodes = Arrays.asList(
+        TenantSecurityErrorCodes.NO_PRIMARY_KMS_CONFIGURATION,
+        TenantSecurityErrorCodes.UNKNOWN_TENANT_OR_NO_ACTIVE_KMS_CONFIGURATIONS,
+        TenantSecurityErrorCodes.KMS_CONFIGURATION_DISABLED,
+        TenantSecurityErrorCodes.INVALID_PROVIDED_EDEK, TenantSecurityErrorCodes.KMS_WRAP_FAILED,
+        TenantSecurityErrorCodes.KMS_UNWRAP_FAILED,
+        TenantSecurityErrorCodes.KMS_AUTHORIZATION_FAILED,
+        TenantSecurityErrorCodes.KMS_CONFIGURATION_INVALID,
+        TenantSecurityErrorCodes.KMS_UNREACHABLE, TenantSecurityErrorCodes.KMS_THROTTLED,
+        TenantSecurityErrorCodes.KMS_ACCOUNT_ISSUE, TenantSecurityErrorCodes.UNPROCESSABLE_REQUEST,
+        TenantSecurityErrorCodes.KMS_ROLE_ASSUMPTION_MISCONFIGURED);
+    List<TenantSecurityErrorCodes> securityEventCodes =
+        Arrays.asList(TenantSecurityErrorCodes.SECURITY_EVENT_REJECTED);
 
-    // TspServiceException
-    ErrorResponse unableToMakeReqError =
-        new ErrorResponse(TenantSecurityErrorCodes.UNABLE_TO_MAKE_REQUEST.getCode(), staticMsg);
-    TenantSecurityException unableToMakeReqException =
-        unableToMakeReqError.toTenantSecurityException(staticHttpCode);
-    assertTspServiceException(staticMsg, staticHttpCode, unableToMakeReqException,
-        TenantSecurityErrorCodes.UNABLE_TO_MAKE_REQUEST);
-
-    ErrorResponse unknownErrResp =
-        new ErrorResponse(TenantSecurityErrorCodes.UNKNOWN_ERROR.getCode(), staticMsg);
-    TenantSecurityException unknownErrException =
-        unknownErrResp.toTenantSecurityException(staticHttpCode);
-    assertTspServiceException(staticMsg, staticHttpCode, unknownErrException,
-        TenantSecurityErrorCodes.UNKNOWN_ERROR);
-
-    ErrorResponse invalidRequestBody =
-        new ErrorResponse(TenantSecurityErrorCodes.INVALID_REQUEST_BODY.getCode(), staticMsg);
-    TenantSecurityException invalidRequestException =
-        invalidRequestBody.toTenantSecurityException(staticHttpCode);
-    assertTspServiceException(staticMsg, staticHttpCode, invalidRequestException,
-        TenantSecurityErrorCodes.INVALID_REQUEST_BODY);
-
-    ErrorResponse unauthorizedReqErrResp =
-        new ErrorResponse(TenantSecurityErrorCodes.UNAUTHORIZED_REQUEST.getCode(), staticMsg);
-    TenantSecurityException unauthorizedReqException =
-        unauthorizedReqErrResp.toTenantSecurityException(staticHttpCode);
-    assertTspServiceException(staticMsg, staticHttpCode, unauthorizedReqException,
-        TenantSecurityErrorCodes.UNAUTHORIZED_REQUEST);
-
-    // KmsException
-    ErrorResponse noPrimaryKmsResp = new ErrorResponse(
-        TenantSecurityErrorCodes.NO_PRIMARY_KMS_CONFIGURATION.getCode(), staticMsg);
-    TenantSecurityException noPrimaryKmsException =
-        noPrimaryKmsResp.toTenantSecurityException(staticHttpCode);
-    assertKmsException(staticMsg, staticHttpCode, noPrimaryKmsException,
-        TenantSecurityErrorCodes.NO_PRIMARY_KMS_CONFIGURATION);
-
-    ErrorResponse unknownTenantError = new ErrorResponse(
-        TenantSecurityErrorCodes.UNKNOWN_TENANT_OR_NO_ACTIVE_KMS_CONFIGURATIONS.getCode(),
-        staticMsg);
-    TenantSecurityException unknownTenantException =
-        unknownTenantError.toTenantSecurityException(staticHttpCode);
-    assertKmsException(staticMsg, staticHttpCode, unknownTenantException,
-        TenantSecurityErrorCodes.UNKNOWN_TENANT_OR_NO_ACTIVE_KMS_CONFIGURATIONS);
-
-    ErrorResponse kmsCfgDisabledError =
-        new ErrorResponse(TenantSecurityErrorCodes.KMS_CONFIGURATION_DISABLED.getCode(), staticMsg);
-    TenantSecurityException kmsCfgDisabledException =
-        kmsCfgDisabledError.toTenantSecurityException(staticHttpCode);
-    assertKmsException(staticMsg, staticHttpCode, kmsCfgDisabledException,
-        TenantSecurityErrorCodes.KMS_CONFIGURATION_DISABLED);
-
-    ErrorResponse invalidEdekErrResp =
-        new ErrorResponse(TenantSecurityErrorCodes.INVALID_PROVIDED_EDEK.getCode(), staticMsg);
-    TenantSecurityException invalidEdekException =
-        invalidEdekErrResp.toTenantSecurityException(staticHttpCode);
-    assertKmsException(staticMsg, staticHttpCode, invalidEdekException,
-        TenantSecurityErrorCodes.INVALID_PROVIDED_EDEK);
-
-    ErrorResponse unwrapError =
-        new ErrorResponse(TenantSecurityErrorCodes.KMS_UNWRAP_FAILED.getCode(), staticMsg);
-    TenantSecurityException unwrapException = unwrapError.toTenantSecurityException(staticHttpCode);
-    assertKmsException(staticMsg, staticHttpCode, unwrapException,
-        TenantSecurityErrorCodes.KMS_UNWRAP_FAILED);
-
-    ErrorResponse wrapError =
-        new ErrorResponse(TenantSecurityErrorCodes.KMS_WRAP_FAILED.getCode(), staticMsg);
-    TenantSecurityException kmsWrapException = wrapError.toTenantSecurityException(staticHttpCode);
-    assertKmsException(staticMsg, staticHttpCode, kmsWrapException,
-        TenantSecurityErrorCodes.KMS_WRAP_FAILED);
-
-    ErrorResponse kmsAuthError =
-        new ErrorResponse(TenantSecurityErrorCodes.KMS_AUTHORIZATION_FAILED.getCode(), staticMsg);
-    TenantSecurityException kmsAuthException =
-        kmsAuthError.toTenantSecurityException(staticHttpCode);
-    assertKmsException(staticMsg, staticHttpCode, kmsAuthException,
-        TenantSecurityErrorCodes.KMS_AUTHORIZATION_FAILED);
-
-    ErrorResponse kmsConfigInvalidError =
-        new ErrorResponse(TenantSecurityErrorCodes.KMS_CONFIGURATION_INVALID.getCode(), staticMsg);
-    TenantSecurityException kmsConfigInvalidException =
-        kmsConfigInvalidError.toTenantSecurityException(staticHttpCode);
-    assertKmsException(staticMsg, staticHttpCode, kmsConfigInvalidException,
-        TenantSecurityErrorCodes.KMS_CONFIGURATION_INVALID);
-
-    ErrorResponse foo =
-        new ErrorResponse(TenantSecurityErrorCodes.KMS_ACCOUNT_ISSUE.getCode(), staticMsg);
-    TenantSecurityException fooException = foo.toTenantSecurityException(staticHttpCode);
-    assertKmsException(staticMsg, staticHttpCode, fooException,
-        TenantSecurityErrorCodes.KMS_ACCOUNT_ISSUE);
-
-    ErrorResponse kmsUnreachableError =
-        new ErrorResponse(TenantSecurityErrorCodes.KMS_UNREACHABLE.getCode(), staticMsg);
-    TenantSecurityException kmsUnreachableException =
-        kmsUnreachableError.toTenantSecurityException(staticHttpCode);
-    assertKmsException(staticMsg, staticHttpCode, kmsUnreachableException,
-        TenantSecurityErrorCodes.KMS_UNREACHABLE);
-
-    // SecurityEventException
-    ErrorResponse securityEventRejectedError =
-        new ErrorResponse(TenantSecurityErrorCodes.SECURITY_EVENT_REJECTED.getCode(), staticMsg);
-    TenantSecurityException securityEventRejectedException =
-        securityEventRejectedError.toTenantSecurityException(staticHttpCode);
-    assertSecurityEventException(staticMsg, staticHttpCode, securityEventRejectedException,
-        TenantSecurityErrorCodes.SECURITY_EVENT_REJECTED);
+    return Stream
+        .of(expected(tspServiceCodes, TspServiceException.class),
+            expected(kmsCodes, KmsException.class),
+            expected(securityEventCodes, SecurityEventException.class))
+        .flatMap(rows -> rows).toArray(Object[][]::new);
   }
 
-  private void assertTspServiceException(String expectedMsg, int expectedHttpStatusCode,
-      TenantSecurityException exception, TenantSecurityErrorCodes errorCode) {
-    assertTenantSecurityException(expectedMsg, expectedHttpStatusCode, exception, errorCode);
+  private static Stream<Object[]> expected(List<TenantSecurityErrorCodes> codes,
+      Class<? extends TenantSecurityException> exceptionClass) {
+    return codes.stream().map(code -> new Object[] {code, exceptionClass});
+  }
+
+  @Test(dataProvider = "tspErrorCodes")
+  public void exceptionFromErrorResponse(TenantSecurityErrorCodes code,
+      Class<? extends TenantSecurityException> exceptionClass) {
+    TenantSecurityException exception =
+        new ErrorResponse(code.getCode(), STATIC_MSG).toTenantSecurityException(STATIC_HTTP_CODE);
+
+    assertTrue(exceptionClass.isInstance(exception), "expected " + exceptionClass.getSimpleName()
+        + " for code " + code.getCode() + ", got " + exception.getClass().getSimpleName());
+    assertEquals(exception.getErrorCode(), code);
+    assertEquals(exception.getHttpResponseCode(), STATIC_HTTP_CODE);
+    assertEquals(exception.getMessage(), STATIC_MSG);
+  }
+
+  /** Makes adding a code to the enum without adding it above a failure. */
+  public void everyTspCodeIsCovered() throws Exception {
+    Set<TenantSecurityErrorCodes> covered = Arrays.stream(tspErrorCodes())
+        .map(row -> (TenantSecurityErrorCodes) row[0]).collect(Collectors.toSet());
+    Set<TenantSecurityErrorCodes> fromTsp = Arrays.stream(TenantSecurityErrorCodes.values())
+        .filter(code -> code.getCode() < 400).collect(Collectors.toSet());
+
+    assertEquals(covered, fromTsp);
+  }
+
+  public void unrecognizedCodeLosesTheTspMessage() throws Exception {
+    TenantSecurityException exception =
+        new ErrorResponse(999, STATIC_MSG).toTenantSecurityException(STATIC_HTTP_CODE);
+
     assertTrue(exception instanceof TspServiceException);
+    assertEquals(exception.getErrorCode(), TenantSecurityErrorCodes.UNKNOWN_ERROR);
+    assertEquals(exception.getHttpResponseCode(), STATIC_HTTP_CODE);
+    assertEquals(exception.getMessage(), "TSP status code outside of recognized range");
   }
-
-  private void assertSecurityEventException(String expectedMsg, int expectedHttpStatusCode,
-      TenantSecurityException exception, TenantSecurityErrorCodes errorCode) {
-    assertTenantSecurityException(expectedMsg, expectedHttpStatusCode, exception, errorCode);
-    assertTrue(exception instanceof SecurityEventException);
-  }
-
-  private void assertKmsException(String expectedMsg, int expectedHttpStatusCode,
-      TenantSecurityException exception, TenantSecurityErrorCodes errorCode) {
-    assertTenantSecurityException(expectedMsg, expectedHttpStatusCode, exception, errorCode);
-    assertTrue(exception instanceof KmsException);
-  }
-
-  private void assertTenantSecurityException(String expectedMsg, int expectedHttpStatusCode,
-      TenantSecurityException exception, TenantSecurityErrorCodes errorCode) {
-    assertEquals(errorCode, exception.getErrorCode());
-    assertEquals(exception.getHttpResponseCode(), expectedHttpStatusCode);
-    assertEquals(exception.getMessage(), expectedMsg);
-  }
-
 }

@@ -31,6 +31,10 @@ public enum TenantSecurityErrorCodes {
   KMS_UNREACHABLE(208, "Request to KMS failed because KMS was unreachable."),
   KMS_THROTTLED(209, "Request to KMS failed because KMS throttled the Tenant Security Proxy."),
   KMS_ACCOUNT_ISSUE(210, "Request to KMS failed because of an issue with the KMS account."),
+  UNPROCESSABLE_REQUEST(211, "Tenant Security Proxy could not process the request."),
+  KMS_ROLE_ASSUMPTION_MISCONFIGURED(212,
+      "Request to KMS failed because the tenant's IAM role configuration didn't pass the Tenant Security Proxy's checks."),
+
   // map to SecurityEventException
   SECURITY_EVENT_REJECTED(301, "Tenant Security Proxy could not accept the security event"),
 
