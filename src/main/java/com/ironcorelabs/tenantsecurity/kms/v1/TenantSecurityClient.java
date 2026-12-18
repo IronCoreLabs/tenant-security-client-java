@@ -262,19 +262,14 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
    * Given a map of document IDs to plaintext bytes to encrypt and a map of document IDs to a fresh
    * DEK, iterate over the DEKs and encrypt the document with the same key.
    */
-  private BatchResult<EncryptedDocument> encryptBatchOfDocuments(
+  private CompletableFuture<BatchResult<EncryptedDocument>> encryptBatchOfDocuments(
       Map<String, Map<String, byte[]>> documents, DocumentMetadata metadata,
       ConcurrentMap<String, WrappedDocumentKey> dekList) {
-    ConcurrentMap<String, CompletableFuture<EncryptedDocument>> encryptResults =
-        dekList.entrySet().parallelStream()
-            .collect(Collectors.toConcurrentMap(ConcurrentMap.Entry::getKey, dekResult -> {
-              String documentId = dekResult.getKey();
-              WrappedDocumentKey documentKeys = dekResult.getValue();
-              return DocumentCryptoOps.encryptFields(documents.get(documentId), metadata,
-                  documentKeys.getDekBytes(), documentKeys.getEdek(), encryptionExecutor,
-                  secureRandom);
-            }));
-    return DocumentCryptoOps.cryptoOperationToBatchResult(encryptResults,
+    return DocumentCryptoOps.runBatch(dekList.keySet(), documentId -> {
+      WrappedDocumentKey documentKeys = dekList.get(documentId);
+      return DocumentCryptoOps.encryptFields(documents.get(documentId), metadata,
+          documentKeys.getDekBytes(), documentKeys.getEdek(), encryptionExecutor, secureRandom);
+    }, DocumentCryptoOps.maxDocumentsInFlight(encryptionExecutor),
         TenantSecurityErrorCodes.DOCUMENT_ENCRYPT_FAILED);
   }
 
@@ -283,19 +278,15 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
    * of document IDs to the documents DEK, iterate over the DEKs and re-encrypt the document with
    * the same key.
    */
-  private BatchResult<EncryptedDocument> encryptExistingBatchOfDocuments(
+  private CompletableFuture<BatchResult<EncryptedDocument>> encryptExistingBatchOfDocuments(
       Map<String, PlaintextDocument> documents, DocumentMetadata metadata,
       ConcurrentMap<String, UnwrappedDocumentKey> dekList) {
-    ConcurrentMap<String, CompletableFuture<EncryptedDocument>> encryptResults =
-        dekList.entrySet().parallelStream()
-            .collect(Collectors.toConcurrentMap(ConcurrentMap.Entry::getKey, dekResult -> {
-              String documentId = dekResult.getKey();
-              UnwrappedDocumentKey documentKeys = dekResult.getValue();
-              return DocumentCryptoOps.encryptFields(documents.get(documentId).getDecryptedFields(),
-                  metadata, documentKeys.getDekBytes(), documents.get(documentId).getEdek(),
-                  encryptionExecutor, secureRandom);
-            }));
-    return DocumentCryptoOps.cryptoOperationToBatchResult(encryptResults,
+    return DocumentCryptoOps.runBatch(dekList.keySet(), documentId -> {
+      UnwrappedDocumentKey documentKeys = dekList.get(documentId);
+      return DocumentCryptoOps.encryptFields(documents.get(documentId).getDecryptedFields(),
+          metadata, documentKeys.getDekBytes(), documents.get(documentId).getEdek(),
+          encryptionExecutor, secureRandom);
+    }, DocumentCryptoOps.maxDocumentsInFlight(encryptionExecutor),
         TenantSecurityErrorCodes.DOCUMENT_ENCRYPT_FAILED);
   }
 
@@ -303,19 +294,15 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
    * Given a map of document IDs to EncryptedDocument to decrypt and a map of document IDs to a DEK
    * iterate over the DEKs and decrypt the document with the same key.
    */
-  private BatchResult<PlaintextDocument> decryptBatchDocuments(
+  private CompletableFuture<BatchResult<PlaintextDocument>> decryptBatchDocuments(
       Map<String, EncryptedDocument> documents,
       ConcurrentMap<String, UnwrappedDocumentKey> dekList) {
-    ConcurrentMap<String, CompletableFuture<PlaintextDocument>> decryptResults =
-        dekList.entrySet().parallelStream()
-            .collect(Collectors.toConcurrentMap(ConcurrentMap.Entry::getKey, dekResult -> {
-              String documentId = dekResult.getKey();
-              UnwrappedDocumentKey documentKeys = dekResult.getValue();
-              EncryptedDocument eDoc = documents.get(documentId);
-              return DocumentCryptoOps.decryptFields(eDoc.getEncryptedFields(),
-                  documentKeys.getDekBytes(), eDoc.getEdek(), encryptionExecutor);
-            }));
-    return DocumentCryptoOps.cryptoOperationToBatchResult(decryptResults,
+    return DocumentCryptoOps.runBatch(dekList.keySet(), documentId -> {
+      UnwrappedDocumentKey documentKeys = dekList.get(documentId);
+      EncryptedDocument eDoc = documents.get(documentId);
+      return DocumentCryptoOps.decryptFields(eDoc.getEncryptedFields(), documentKeys.getDekBytes(),
+          eDoc.getEdek(), encryptionExecutor);
+    }, DocumentCryptoOps.maxDocumentsInFlight(encryptionExecutor),
         TenantSecurityErrorCodes.DOCUMENT_DECRYPT_FAILED);
   }
 
@@ -325,7 +312,7 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
    */
   private ConcurrentMap<String, TenantSecurityException> getBatchFailures(
       ConcurrentMap<String, ErrorResponse> failures) {
-    return failures.entrySet().parallelStream()
+    return failures.entrySet().stream()
         .collect(Collectors.toConcurrentMap(ConcurrentMap.Entry::getKey, failure -> {
           ErrorResponse errorResponse = failure.getValue();
           return errorResponse.toTenantSecurityException(0);
@@ -346,8 +333,7 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
     ConcurrentMap<String, TenantSecurityException> tscExceptions =
         getBatchFailures(new ConcurrentHashMap<>(tspFailures));
     ConcurrentMap<String, TenantSecurityException> combinedExceptions = Stream
-        .concat(batchResult.getFailures().entrySet().parallelStream(),
-            tscExceptions.entrySet().parallelStream())
+        .concat(batchResult.getFailures().entrySet().stream(), tscExceptions.entrySet().stream())
         .collect(Collectors.toConcurrentMap(Map.Entry::getKey, Map.Entry::getValue));
     return new BatchResult<T>(batchResult.getSuccesses(), combinedExceptions);
   }
@@ -364,12 +350,13 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
   @Override
   public CompletableFuture<StreamingResponse> encryptStream(InputStream input, OutputStream output,
       DocumentMetadata metadata) {
-    return this.encryptionService.wrapKey(metadata).thenApplyAsync(
-        wrapResponse -> CryptoUtils
-            .encryptStreamInternal(wrapResponse.getDekBytes(), metadata, input, output,
-                this.secureRandom)
-            .thenApply(unused -> new StreamingResponse(wrapResponse.getEdek())).join(),
-        encryptionExecutor);
+    return DocumentCryptoOps
+        .completeOnDefaultExecutor(this.encryptionService.wrapKey(metadata).thenApplyAsync(
+            wrapResponse -> CryptoUtils
+                .encryptStreamInternal(wrapResponse.getDekBytes(), metadata, input, output,
+                    this.secureRandom)
+                .thenApply(unused -> new StreamingResponse(wrapResponse.getEdek())).join(),
+            encryptionExecutor));
   }
 
   /**
@@ -391,8 +378,10 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
   @Override
   public CompletableFuture<Void> decryptStream(String edek, InputStream input, OutputStream output,
       DocumentMetadata metadata) {
-    return this.encryptionService.unwrapKey(edek, metadata).thenApplyAsync(
-        dek -> CryptoUtils.decryptStreamInternal(dek, input, output).join(), encryptionExecutor);
+    return DocumentCryptoOps
+        .completeOnDefaultExecutor(this.encryptionService.unwrapKey(edek, metadata).thenApplyAsync(
+            dek -> CryptoUtils.decryptStreamInternal(dek, input, output).join(),
+            encryptionExecutor));
   }
 
   /**
@@ -411,10 +400,10 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
   @Override
   public CompletableFuture<EncryptedDocument> encrypt(Map<String, byte[]> document,
       DocumentMetadata metadata) {
-    return this.encryptionService.wrapKey(metadata)
+    return DocumentCryptoOps.completeOnDefaultExecutor(this.encryptionService.wrapKey(metadata)
         .thenComposeAsync(newDocumentKeys -> DocumentCryptoOps.encryptFields(document, metadata,
             newDocumentKeys.getDekBytes(), newDocumentKeys.getEdek(), encryptionExecutor,
-            secureRandom));
+            secureRandom), encryptionExecutor));
   }
 
   /**
@@ -434,10 +423,11 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
    */
   public CompletableFuture<EncryptedDocument> encrypt(PlaintextDocument document,
       DocumentMetadata metadata) {
-    return this.encryptionService.unwrapKey(document.getEdek(), metadata)
-        .thenComposeAsync(dek -> DocumentCryptoOps.encryptFields(document.getDecryptedFields(),
-            metadata, dek, document.getEdek(), encryptionExecutor, secureRandom),
-            encryptionExecutor);
+    return DocumentCryptoOps
+        .completeOnDefaultExecutor(this.encryptionService.unwrapKey(document.getEdek(), metadata)
+            .thenComposeAsync(dek -> DocumentCryptoOps.encryptFields(document.getDecryptedFields(),
+                metadata, dek, document.getEdek(), encryptionExecutor, secureRandom),
+                encryptionExecutor));
   }
 
   /**
@@ -455,15 +445,13 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
   @Override
   public CompletableFuture<BatchResult<EncryptedDocument>> encryptBatch(
       Map<String, Map<String, byte[]>> plaintextDocuments, DocumentMetadata metadata) {
-    return this.encryptionService.batchWrapKeys(plaintextDocuments.keySet(), metadata)
-        .thenComposeAsync(batchResponse -> {
+    return DocumentCryptoOps.completeOnDefaultExecutor(this.encryptionService
+        .batchWrapKeys(plaintextDocuments.keySet(), metadata).thenComposeAsync(batchResponse -> {
           ConcurrentMap<String, WrappedDocumentKey> dekList =
               new ConcurrentHashMap<>(batchResponse.getKeys());
-          return CompletableFuture
-              .supplyAsync(() -> encryptBatchOfDocuments(plaintextDocuments, metadata, dekList))
-              .thenApplyAsync(batchResult -> addTspFailuresToBatchResult(batchResult,
-                  batchResponse.getFailures()));
-        }, encryptionExecutor);
+          return encryptBatchOfDocuments(plaintextDocuments, metadata, dekList).thenApply(
+              batchResult -> addTspFailuresToBatchResult(batchResult, batchResponse.getFailures()));
+        }, encryptionExecutor));
   }
 
   /**
@@ -484,16 +472,13 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
     // to EDEK to send to batch endpoint
     Map<String, String> edekMap = plaintextDocuments.entrySet().stream()
         .collect(Collectors.toMap(Map.Entry::getKey, eDoc -> eDoc.getValue().getEdek()));
-    return this.encryptionService.batchUnwrapKeys(edekMap, metadata)
-        .thenComposeAsync(batchResponse -> {
+    return DocumentCryptoOps.completeOnDefaultExecutor(this.encryptionService
+        .batchUnwrapKeys(edekMap, metadata).thenComposeAsync(batchResponse -> {
           ConcurrentMap<String, UnwrappedDocumentKey> dekList =
               new ConcurrentHashMap<>(batchResponse.getKeys());
-          return CompletableFuture
-              .supplyAsync(
-                  () -> encryptExistingBatchOfDocuments(plaintextDocuments, metadata, dekList))
-              .thenApplyAsync(batchResult -> addTspFailuresToBatchResult(batchResult,
-                  batchResponse.getFailures()));
-        }, encryptionExecutor);
+          return encryptExistingBatchOfDocuments(plaintextDocuments, metadata, dekList).thenApply(
+              batchResult -> addTspFailuresToBatchResult(batchResult, batchResponse.getFailures()));
+        }, encryptionExecutor));
   }
 
   /**
@@ -508,10 +493,11 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
   @Override
   public CompletableFuture<PlaintextDocument> decrypt(EncryptedDocument encryptedDocument,
       DocumentMetadata metadata) {
-    return this.encryptionService.unwrapKey(encryptedDocument.getEdek(), metadata)
-        .thenComposeAsync(decryptedDocumentAESKey -> DocumentCryptoOps.decryptFields(
-            encryptedDocument.getEncryptedFields(), decryptedDocumentAESKey,
-            encryptedDocument.getEdek(), encryptionExecutor));
+    return DocumentCryptoOps.completeOnDefaultExecutor(
+        this.encryptionService.unwrapKey(encryptedDocument.getEdek(), metadata)
+            .thenComposeAsync(decryptedDocumentAESKey -> DocumentCryptoOps.decryptFields(
+                encryptedDocument.getEncryptedFields(), decryptedDocumentAESKey,
+                encryptedDocument.getEdek(), encryptionExecutor), encryptionExecutor));
   }
 
   private CompletableFuture<CachedKey> newCachedKeyFromUnwrap(String edek,
@@ -721,15 +707,13 @@ public final class TenantSecurityClient implements Closeable, DocumentDecryptor,
       Map<String, EncryptedDocument> encryptedDocuments, DocumentMetadata metadata) {
     Map<String, String> edekMap = encryptedDocuments.entrySet().stream()
         .collect(Collectors.toMap(Map.Entry::getKey, eDoc -> eDoc.getValue().getEdek()));
-    return this.encryptionService.batchUnwrapKeys(edekMap, metadata)
-        .thenComposeAsync(batchResponse -> {
+    return DocumentCryptoOps.completeOnDefaultExecutor(this.encryptionService
+        .batchUnwrapKeys(edekMap, metadata).thenComposeAsync(batchResponse -> {
           ConcurrentMap<String, UnwrappedDocumentKey> dekList =
               new ConcurrentHashMap<>(batchResponse.getKeys());
-          return CompletableFuture
-              .supplyAsync(() -> decryptBatchDocuments(encryptedDocuments, dekList))
-              .thenApplyAsync(batchResult -> addTspFailuresToBatchResult(batchResult,
-                  batchResponse.getFailures()));
-        }, encryptionExecutor);
+          return decryptBatchDocuments(encryptedDocuments, dekList).thenApply(
+              batchResult -> addTspFailuresToBatchResult(batchResult, batchResponse.getFailures()));
+        }, encryptionExecutor));
   }
 
   /**

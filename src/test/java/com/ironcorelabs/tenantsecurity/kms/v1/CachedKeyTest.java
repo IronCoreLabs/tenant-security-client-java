@@ -3,18 +3,26 @@ package com.ironcorelabs.tenantsecurity.kms.v1;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
+import static org.testng.Assert.expectThrows;
 import static org.testng.Assert.fail;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import com.sun.net.httpserver.HttpServer;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -313,6 +321,121 @@ public class CachedKeyTest {
           result.getFailures().get("mismatched").getMessage().contains("EDEK does not match"));
       // The matching doc should not be in failures
       assertFalse(result.getFailures().containsKey("matching"));
+    }
+  }
+
+  /**
+   * Occupy a single-thread executor until release counts down, so work submitted to it stays
+   * queued.
+   */
+  private static void holdOnlyThread(ExecutorService singleThread, CountDownLatch release) {
+    singleThread.execute(() -> {
+      try {
+        release.await();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    });
+  }
+
+  public void encryptIsUnaffectedByTheCallerScrubbingItsInputBeforeAwaiting() throws Exception {
+    ExecutorService singleThread = Executors.newSingleThreadExecutor();
+    CountDownLatch release = new CountDownLatch(1);
+    try (CachedKey cachedKey = new CachedKey(createValidDek(), TEST_EDEK, singleThread,
+        secureRandom, encryptionService, metadata)) {
+      holdOnlyThread(singleThread, release);
+      byte[] plaintext = "secret".getBytes();
+      Map<String, byte[]> doc = new HashMap<>();
+      doc.put("field", plaintext);
+      CompletableFuture<EncryptedDocument> encrypted = cachedKey.encrypt(doc, metadata);
+      Arrays.fill(plaintext, (byte) 0);
+      doc.put("field", "other".getBytes());
+
+      release.countDown();
+      PlaintextDocument decrypted = cachedKey.decrypt(encrypted.get(10, TimeUnit.SECONDS), metadata)
+          .get(10, TimeUnit.SECONDS);
+      assertEquals(new String(decrypted.getDecryptedFields().get("field")), "secret");
+    } finally {
+      release.countDown();
+      singleThread.shutdownNow();
+    }
+  }
+
+  public void decryptBatchIsUnaffectedByTheCallerReusingItsMapBeforeAwaiting() throws Exception {
+    ExecutorService singleThread = Executors.newSingleThreadExecutor();
+    CountDownLatch release = new CountDownLatch(1);
+    try (CachedKey cachedKey = new CachedKey(createValidDek(), TEST_EDEK, singleThread,
+        secureRandom, encryptionService, metadata)) {
+      byte[] encryptedA = cachedKey.encrypt(Map.of("field", "rowA".getBytes()), metadata)
+          .get(10, TimeUnit.SECONDS).getEncryptedFields().get("field");
+      byte[] encryptedB = cachedKey.encrypt(Map.of("field", "rowB".getBytes()), metadata)
+          .get(10, TimeUnit.SECONDS).getEncryptedFields().get("field");
+
+      holdOnlyThread(singleThread, release);
+      Map<String, byte[]> row = new HashMap<>();
+      row.put("field", encryptedA);
+      CompletableFuture<BatchResult<PlaintextDocument>> decrypted =
+          cachedKey.decryptBatch(Map.of("a", new EncryptedDocument(row, TEST_EDEK)), metadata);
+      row.put("field", encryptedB);
+
+      release.countDown();
+      assertEquals(new String(decrypted.get(10, TimeUnit.SECONDS).getSuccesses().get("a")
+          .getDecryptedFields().get("field")), "rowA");
+    } finally {
+      release.countDown();
+      singleThread.shutdownNow();
+    }
+  }
+
+  public void operationsFailTheirFutureWhenTheExecutorIsShutDown() {
+    ExecutorService shutDown = Executors.newSingleThreadExecutor();
+    shutDown.shutdown();
+    try (CachedKey cachedKey = new CachedKey(createValidDek(), TEST_EDEK, shutDown, secureRandom,
+        encryptionService, metadata)) {
+      Map<String, byte[]> doc = new HashMap<>();
+      doc.put("field", "data".getBytes());
+      CompletableFuture<EncryptedDocument> encrypted = cachedKey.encrypt(doc, metadata);
+      CompletableFuture<Void> decrypted = cachedKey.decryptStream(TEST_EDEK,
+          new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream(), metadata);
+
+      for (CompletableFuture<?> future : Arrays.asList(encrypted, decrypted)) {
+        CompletionException e = expectThrows(CompletionException.class, future::join);
+        assertTrue(e.getCause() instanceof RejectedExecutionException);
+      }
+    }
+  }
+
+  public void closeReportsOperationsThatFinishAfterIt() throws Exception {
+    CompletableFuture<String> reportBody = new CompletableFuture<>();
+    HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+    server.createContext("/api/1/document/report-operations", exchange -> {
+      reportBody
+          .complete(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+      exchange.sendResponseHeaders(204, -1);
+      exchange.close();
+    });
+    server.start();
+    ExecutorService singleThread = Executors.newSingleThreadExecutor();
+    CountDownLatch release = new CountDownLatch(1);
+    try (TenantSecurityRequest reportingService = new TenantSecurityRequest(
+        "http://localhost:" + server.getAddress().getPort(), "test-api-key", 1, 1000)) {
+      // So the encrypt is still in flight when close() runs
+      holdOnlyThread(singleThread, release);
+      CachedKey cachedKey = new CachedKey(createValidDek(), TEST_EDEK, singleThread, secureRandom,
+          reportingService, metadata);
+      Map<String, byte[]> doc = new HashMap<>();
+      doc.put("field", "data".getBytes());
+      CompletableFuture<EncryptedDocument> encrypted = cachedKey.encrypt(doc, metadata);
+      cachedKey.close();
+      assertFalse(encrypted.isDone());
+
+      release.countDown();
+      encrypted.get(10, TimeUnit.SECONDS);
+      assertTrue(reportBody.get(10, TimeUnit.SECONDS).contains("\"wraps\":1"));
+    } finally {
+      release.countDown();
+      singleThread.shutdownNow();
+      server.stop(0);
     }
   }
 

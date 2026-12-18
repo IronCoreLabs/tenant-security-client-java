@@ -2,6 +2,10 @@
 
 ## v8.1.3
 
+- Fix document encrypt and decrypt blocking common pool threads while waiting on the AES threadpool, which under load could fail documents with `RejectedExecutionException: Thread limit exceeded replacing blocked worker`. This also fixes `encrypt(PlaintextDocument, ...)` hanging when `aesThreadSize` or more calls ran at once.
+- Futures returned by encrypt and decrypt operations now complete off the AES threadpool. `CachedKey` operations no longer complete on the calling thread.
+- `CachedKey.close()` now includes operations still in progress in the usage it reports.
+- Fix `CachedKey` operations throwing instead of returning a failed future after their client was closed.
 - Add `TenantSecurityErrorCodes.KMS_ROLE_ASSUMPTION_MISCONFIGURED` (212), which TSP 6.1.0 returns when a tenant's IAM role configuration fails a check before the TSP assumes the role.
 - Add `TenantSecurityErrorCodes.UNPROCESSABLE_REQUEST` (211), which the TSP has been able to return for a while.
 - Update protobuf-java and protoc to 4.36.2, and the build plugins to their current releases.
