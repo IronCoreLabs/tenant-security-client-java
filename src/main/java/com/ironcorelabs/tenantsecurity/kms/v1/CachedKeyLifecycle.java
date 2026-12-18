@@ -37,8 +37,9 @@ public interface CachedKeyLifecycle extends Closeable {
   int getOperationCount();
 
   /**
-   * Securely zero the DEK and release resources. After calling close(), all operations will fail.
-   * This override narrows the Closeable contract to not throw IOException.
+   * Securely zero the DEK and release resources. After calling close(), new operations will fail;
+   * operations already in progress still finish. This override narrows the Closeable contract to
+   * not throw IOException.
    */
   @Override
   void close();

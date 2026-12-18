@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,7 +28,7 @@ import com.ironcorelabs.tenantsecurity.kms.v1.exception.TscException;
  *
  * <p>
  * This class is thread-safe and can be used concurrently for multiple encrypt and decrypt
- * operations. Once closed, all operations will fail.
+ * operations. Once closed, new operations will fail; operations already in progress still finish.
  *
  * <p>
  * <b>Expiration:</b> This cached key automatically expires after a short time period. Caching a DEK
@@ -84,6 +85,15 @@ public final class CachedKey implements CachedEncryptor, CachedDecryptor {
   // Count of successful decrypt operations performed
   private final AtomicInteger decryptCount = new AtomicInteger(0);
 
+  // Operations started but not yet finished, so close() can report them once they finish
+  private final AtomicInteger inFlight = new AtomicInteger(0);
+
+  // Set once the counts have been reported to the TSP
+  private final AtomicBoolean reported = new AtomicBoolean(false);
+
+  // Documents a batch operation keeps in flight on the encryption executor
+  private final int maxDocumentsInFlight;
+
   /**
    * Package-private constructor. Use TenantSecurityClient.createCachedEncryptor() or
    * TenantSecurityClient.createCachedDecryptor() to create instances.
@@ -119,6 +129,7 @@ public final class CachedKey implements CachedEncryptor, CachedDecryptor {
     this.dek = Arrays.copyOf(dek, dek.length);
     this.edek = edek;
     this.encryptionExecutor = encryptionExecutor;
+    this.maxDocumentsInFlight = DocumentCryptoOps.maxDocumentsInFlight(encryptionExecutor);
     this.secureRandom = secureRandom;
     this.requestService = requestService;
     this.metadata = metadata;
@@ -184,6 +195,9 @@ public final class CachedKey implements CachedEncryptor, CachedDecryptor {
    * Guard an operation with usability checks, DEK copy safety, and operation counting. Atomically
    * checks that the cached key is not closed and copies the DEK under a lock so that close() cannot
    * zero the DEK mid-copy. The copy is zeroed after the operation completes (success or failure).
+   * The operation counts as in flight from the DEK copy until it completes, so that close() can
+   * include it in the usage it reports. The returned future completes on the default async
+   * executor, not on an encryption executor thread.
    *
    * @param operation The operation to perform, receiving a safe copy of the DEK
    * @param countOps Extracts the number of successful operations from the result
@@ -200,24 +214,59 @@ public final class CachedKey implements CachedEncryptor, CachedDecryptor {
             .failedFuture(new TscException(errorCode, "CachedKey has been closed"));
       }
       dekCopy = Arrays.copyOf(dek, dek.length);
+      // Incremented under the lock so close() can't read inFlight between the closed check and here
+      inFlight.incrementAndGet();
     }
     if (isExpired()) {
       zeroDek(dekCopy);
+      finishOperation();
       return CompletableFuture.failedFuture(new TscException(errorCode, "CachedKey has expired"));
     }
-    return operation.apply(dekCopy).whenComplete((result, ex) -> zeroDek(dekCopy))
-        .thenApply(result -> {
+    CompletableFuture<T> pending;
+    try {
+      pending = operation.apply(dekCopy);
+    } catch (RuntimeException e) {
+      // For example, the encryption executor rejecting work because the client was closed
+      zeroDek(dekCopy);
+      finishOperation();
+      return CompletableFuture.failedFuture(e);
+    }
+    return DocumentCryptoOps.completeOnDefaultExecutor(
+        pending.whenComplete((result, ex) -> zeroDek(dekCopy)).thenApply(result -> {
           counter.addAndGet(countOps.applyAsInt(result));
           return result;
-        });
+        }).whenComplete((result, ex) -> finishOperation()));
+  }
+
+  /**
+   * Mark an operation from executeAndIncrement finished. If close() has already run, the last
+   * operation to finish reports the usage that close() left for it.
+   */
+  private void finishOperation() {
+    if (inFlight.decrementAndGet() == 0 && closed.get()) {
+      reportOperations();
+    }
+  }
+
+  /**
+   * Report the operation counts to the TSP, at most once and only if there were any.
+   */
+  private void reportOperations() {
+    if (reported.compareAndSet(false, true)) {
+      int encrypts = encryptCount.get();
+      int decrypts = decryptCount.get();
+      if (encrypts > 0 || decrypts > 0) {
+        requestService.reportOperations(metadata, edek, encrypts, decrypts);
+      }
+    }
   }
 
   @Override
   public CompletableFuture<EncryptedDocument> encrypt(Map<String, byte[]> document,
       DocumentMetadata metadata) {
     return executeAndIncrement(
-        dekCopy -> DocumentCryptoOps.encryptFields(document, metadata, dekCopy, edek,
-            encryptionExecutor, secureRandom),
+        dekCopy -> DocumentCryptoOps.encryptFields(DocumentCryptoOps.copyFields(document), metadata,
+            dekCopy, edek, encryptionExecutor, secureRandom),
         result -> 1, encryptCount, TenantSecurityErrorCodes.DOCUMENT_ENCRYPT_FAILED);
   }
 
@@ -238,11 +287,13 @@ public final class CachedKey implements CachedEncryptor, CachedDecryptor {
   public CompletableFuture<BatchResult<EncryptedDocument>> encryptBatch(
       Map<String, Map<String, byte[]>> plaintextDocuments, DocumentMetadata metadata) {
     return executeAndIncrement(dekCopy -> {
-      ConcurrentMap<String, CompletableFuture<EncryptedDocument>> ops = new ConcurrentHashMap<>();
-      plaintextDocuments.forEach((id, doc) -> ops.put(id, DocumentCryptoOps.encryptFields(doc,
-          metadata, dekCopy, edek, encryptionExecutor, secureRandom)));
-      return CompletableFuture.supplyAsync(() -> DocumentCryptoOps.cryptoOperationToBatchResult(ops,
-          TenantSecurityErrorCodes.DOCUMENT_ENCRYPT_FAILED));
+      // Copied up front because the batch starts documents only as earlier ones finish
+      Map<String, Map<String, byte[]>> documents = new HashMap<>(plaintextDocuments.size());
+      plaintextDocuments.forEach((id, doc) -> documents.put(id, DocumentCryptoOps.copyFields(doc)));
+      return DocumentCryptoOps.runBatch(documents.keySet(),
+          id -> DocumentCryptoOps.encryptFields(documents.get(id), metadata, dekCopy, edek,
+              encryptionExecutor, secureRandom),
+          maxDocumentsInFlight, TenantSecurityErrorCodes.DOCUMENT_ENCRYPT_FAILED);
     }, result -> result.getSuccesses().size(), encryptCount,
         TenantSecurityErrorCodes.DOCUMENT_ENCRYPT_FAILED);
   }
@@ -253,7 +304,8 @@ public final class CachedKey implements CachedEncryptor, CachedDecryptor {
       return CompletableFuture.failedFuture(new TscException(
           TenantSecurityErrorCodes.DOCUMENT_DECRYPT_FAILED, EDEK_MISMATCH_MESSAGE));
     }
-    return DocumentCryptoOps.decryptFields(encryptedDocument.getEncryptedFields(), dekCopy,
+    return DocumentCryptoOps.decryptFields(
+        DocumentCryptoOps.copyFields(encryptedDocument.getEncryptedFields()), dekCopy,
         encryptedDocument.getEdek(), encryptionExecutor);
   }
 
@@ -282,7 +334,8 @@ public final class CachedKey implements CachedEncryptor, CachedDecryptor {
   public CompletableFuture<BatchResult<PlaintextDocument>> decryptBatch(
       Map<String, EncryptedDocument> encryptedDocuments, DocumentMetadata metadata) {
     return executeAndIncrement(dekCopy -> {
-      ConcurrentMap<String, CompletableFuture<PlaintextDocument>> ops = new ConcurrentHashMap<>();
+      // Copied up front because the batch starts documents only as earlier ones finish
+      Map<String, Map<String, byte[]>> matchingFields = new HashMap<>();
       ConcurrentMap<String, TenantSecurityException> edekMismatches = new ConcurrentHashMap<>();
 
       encryptedDocuments.forEach((id, encDoc) -> {
@@ -290,26 +343,29 @@ public final class CachedKey implements CachedEncryptor, CachedDecryptor {
           edekMismatches.put(id, new TscException(TenantSecurityErrorCodes.DOCUMENT_DECRYPT_FAILED,
               EDEK_MISMATCH_MESSAGE));
         } else {
-          ops.put(id, DocumentCryptoOps.decryptFields(encDoc.getEncryptedFields(), dekCopy,
-              encDoc.getEdek(), encryptionExecutor));
+          matchingFields.put(id, DocumentCryptoOps.copyFields(encDoc.getEncryptedFields()));
         }
       });
 
-      return CompletableFuture.supplyAsync(() -> {
-        BatchResult<PlaintextDocument> result = DocumentCryptoOps.cryptoOperationToBatchResult(ops,
-            TenantSecurityErrorCodes.DOCUMENT_DECRYPT_FAILED);
-        ConcurrentMap<String, TenantSecurityException> allFailures =
-            new ConcurrentHashMap<>(result.getFailures());
-        allFailures.putAll(edekMismatches);
-        return new BatchResult<>(result.getSuccesses(), allFailures);
-      });
+      return DocumentCryptoOps.runBatch(matchingFields.keySet(),
+          id -> DocumentCryptoOps.decryptFields(matchingFields.get(id), dekCopy, edek,
+              encryptionExecutor),
+          maxDocumentsInFlight, TenantSecurityErrorCodes.DOCUMENT_DECRYPT_FAILED)
+          .thenApply(result -> {
+            ConcurrentMap<String, TenantSecurityException> allFailures =
+                new ConcurrentHashMap<>(result.getFailures());
+            allFailures.putAll(edekMismatches);
+            return new BatchResult<>(result.getSuccesses(), allFailures);
+          });
     }, result -> result.getSuccesses().size(), decryptCount,
         TenantSecurityErrorCodes.DOCUMENT_DECRYPT_FAILED);
   }
 
   /**
    * Securely zero the DEK bytes, report operations to the TSP, and mark this cached key as closed.
-   * After calling close(), all encrypt and decrypt operations will fail.
+   * After calling close(), new encrypt and decrypt operations will fail. Operations already in
+   * progress still finish, and the report to the TSP waits until the last of them has, so that it
+   * includes them.
    *
    * <p>
    * This method is idempotent - calling it multiple times has no additional effect.
@@ -320,10 +376,8 @@ public final class CachedKey implements CachedEncryptor, CachedDecryptor {
       synchronized (dekLock) {
         zeroDek(dek);
       }
-      int encrypts = encryptCount.get();
-      int decrypts = decryptCount.get();
-      if (encrypts > 0 || decrypts > 0) {
-        requestService.reportOperations(metadata, edek, encrypts, decrypts);
+      if (inFlight.get() == 0) {
+        reportOperations();
       }
     }
   }
