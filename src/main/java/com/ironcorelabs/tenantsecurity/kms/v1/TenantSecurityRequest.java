@@ -138,6 +138,21 @@ final class TenantSecurityRequest implements Closeable {
     return new TspServiceException(TenantSecurityErrorCodes.UNKNOWN_ERROR, resp.getStatusCode());
   }
 
+  /**
+   * Return the response's connection to the pool. An unread body keeps it out, and once the pool is
+   * empty every later request waits for good. By now the result is known, so a failure to read what
+   * is left doesn't change it.
+   */
+  private static void releaseConnection(HttpResponse resp) {
+    try {
+      if (resp != null) {
+        resp.ignore();
+      }
+    } catch (IOException e) {
+      /* The connection is closed instead of reused */
+    }
+  }
+
   enum DerivationType {
     @Value("argon2")
     Argon2,
@@ -165,8 +180,9 @@ final class TenantSecurityRequest implements Closeable {
   private <T extends NullParsingValidator> CompletableFuture<T> makeRequestAndParseFailure(
       GenericUrl url, Map<String, Object> postData, Class<T> jsonType, String errorMessage) {
     return CompletableFuture.supplyAsync(() -> {
+      HttpResponse resp = null;
       try {
-        HttpResponse resp = this.getApiRequest(postData, url).execute();
+        resp = this.getApiRequest(postData, url).execute();
         if (resp.isSuccessStatusCode()) {
           T parsed = resp.parseAs(jsonType);
           parsed.ensureNoNullsOrThrow();
@@ -182,6 +198,8 @@ final class TenantSecurityRequest implements Closeable {
         }
         throw new CompletionException(new TspServiceException(
             TenantSecurityErrorCodes.UNABLE_TO_MAKE_REQUEST, 0, errorMessage, cause));
+      } finally {
+        releaseConnection(resp);
       }
     }, webRequestExecutor);
   }
@@ -194,8 +212,9 @@ final class TenantSecurityRequest implements Closeable {
   private CompletableFuture<Void> makeRequestAndParseFailure(GenericUrl url,
       Map<String, Object> postData, String errorMessage) {
     return CompletableFuture.supplyAsync(() -> {
+      HttpResponse resp = null;
       try {
-        HttpResponse resp = this.getApiRequest(postData, url).execute();
+        resp = this.getApiRequest(postData, url).execute();
         if (resp.isSuccessStatusCode()) {
           return null;
         }
@@ -206,6 +225,8 @@ final class TenantSecurityRequest implements Closeable {
         }
         throw new CompletionException(new TspServiceException(
             TenantSecurityErrorCodes.UNABLE_TO_MAKE_REQUEST, 0, errorMessage, cause));
+      } finally {
+        releaseConnection(resp);
       }
     }, webRequestExecutor);
   }
